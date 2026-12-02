@@ -1,6 +1,9 @@
 """US economic news -> Persian summary -> Telegram channel.
 
-Reads RSSa
+Reads RSS feeds, skips items already sent (seen_news.json), translates the
+title and a short summary to Persian, and posts them to the channel.
+"""
+import calendar
 import html
 import json
 import os
