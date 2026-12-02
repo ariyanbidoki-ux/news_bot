@@ -44,7 +44,17 @@ FEEDS = [
      "url": "https://www.coindesk.com/arc/outboundfeeds/rss/", "filter": "crypto", "cap": 2},
     {"name": "Decrypt", "fa": "دیکریپت",
      "url": "https://decrypt.co/feed", "filter": "crypto", "cap": 2},
+    # Trump interviews: Google News search feed, title + source only (the feed has
+    # no real summary). Title must contain both "Trump" and "interview".
+    {"name": "Trump Interviews", "fa": "گوگل نیوز",
+     "url": "https://news.google.com/rss/search?q=Trump+interview+when:1d&hl=en-US&gl=US&ceid=US:en",
+     "filter": "interview", "cap": 2, "icon": "🎙", "tag": "#مصاحبه",
+     "source_from_title": True, "no_summary": True},
 ]
+
+INTERVIEW_RE = re.compile(
+    r"(?=.*\btrump\b)(?=.*\binterview(?:s|ed)?\b)", re.IGNORECASE | re.DOTALL
+)
 
 # "important" crypto news: major coins/institutions + big events
 CRYPTO_KEYWORDS = [
@@ -135,12 +145,14 @@ def send(item):
     title_fa = translate(item["title"]) or item["title"]
     summary_fa = translate(item["summary"]) if item["summary"] else ""
 
-    parts = [f"📰 <b>{html.escape(title_fa)}</b>"]
+    parts = [f"{item.get('icon', '📰')} <b>{html.escape(title_fa)}</b>"]
     if summary_fa:
         parts.append(html.escape(summary_fa))
     parts.append(
         f'🔗 <a href="{html.escape(item["link"], quote=True)}">منبع: {html.escape(item["fa"])}</a>'
     )
+    if item.get("tag"):
+        parts.append(item["tag"])
     parts.append(CHANNEL)
     text = "\n\n".join(parts)
 
@@ -171,23 +183,45 @@ def main():
             print(f"feed failed ({feed['name']}):", exc)
             continue
 
-        pattern = CRYPTO_RE if feed["filter"] == "crypto" else KEYWORD_RE
+        patterns = {"crypto": CRYPTO_RE, "interview": INTERVIEW_RE}
+        pattern = patterns.get(feed["filter"], KEYWORD_RE)
         feed_items = []
         for e in entries:
             link = e.get("link")
             title = clean(e.get("title", ""))
             if not link or not title or link in seen_set:
                 continue
-            summary = clean(e.get("summary", ""))
-            if feed["filter"] and not pattern.search(f"{title} {summary}"):
+
+            source = feed["fa"]
+            if feed.get("source_from_title") and " - " in title:
+                # Google News titles look like "Headline - Outlet"
+                title, source = title.rsplit(" - ", 1)
+                title, source = title.strip(), source.strip() or feed["fa"]
+
+            summary = "" if feed.get("no_summary") else clean(e.get("summary", ""))
+            check_text = title if feed.get("no_summary") else f"{title} {summary}"
+            if feed["filter"] and not pattern.search(check_text):
                 seen.append(link)      # not relevant, never check again
                 seen_set.add(link)
                 continue
+
+            if feed.get("source_from_title"):
+                # same story from several outlets: skip if this headline was already seen
+                tkey = "t:" + re.sub(r"\W+", " ", title.lower()).strip()[:60]
+                if tkey in seen_set:
+                    seen.append(link)
+                    seen_set.add(link)
+                    continue
+                seen.append(tkey)
+                seen_set.add(tkey)
+
             feed_items.append({
                 "link": link,
                 "title": title,
                 "summary": shorten(summary),
-                "fa": feed["fa"],
+                "fa": source,
+                "icon": feed.get("icon", "📰"),
+                "tag": feed.get("tag", ""),
                 "ts": entry_ts(e),
             })
 
