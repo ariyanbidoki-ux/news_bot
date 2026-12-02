@@ -1,9 +1,6 @@
 """US economic news -> Persian summary -> Telegram channel.
 
-Reads RSS feeds, skips items already sent (seen_news.json), translates the
-title and a short summary to Persian, and posts them to the channel.
-"""
-import calendar
+Reads RSSa
 import html
 import json
 import os
@@ -37,7 +34,26 @@ FEEDS = [
      "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories", "filter": True},
     {"name": "Yahoo Finance", "fa": "یاهو فایننس",
      "url": "https://finance.yahoo.com/news/rssindex", "filter": True},
+    # crypto: only important items, at most `cap` newest per run
+    {"name": "Cointelegraph", "fa": "کوین‌تلگراف",
+     "url": "https://cointelegraph.com/rss", "filter": "crypto", "cap": 2},
+    {"name": "CoinDesk", "fa": "کوین‌دسک",
+     "url": "https://www.coindesk.com/arc/outboundfeeds/rss/", "filter": "crypto", "cap": 2},
+    {"name": "Decrypt", "fa": "دیکریپت",
+     "url": "https://decrypt.co/feed", "filter": "crypto", "cap": 2},
 ]
+
+# "important" crypto news: major coins/institutions + big events
+CRYPTO_KEYWORDS = [
+    "bitcoin", "btc", "ethereum", "ether", "xrp", "solana", "binance", "coinbase",
+    "tether", "usdt", "stablecoin", "etf", "sec", "blackrock", "halving",
+    "hack", "hacked", "exploit", "ban", "bans", "lawsuit", "regulation", "regulator",
+    "approves", "approval", "all-time high", "record high", "crash", "plunge",
+    "surge", "soars", "liquidation", "liquidations", "treasury", "reserve",
+]
+CRYPTO_RE = re.compile(
+    r"\b(" + "|".join(re.escape(k) for k in CRYPTO_KEYWORDS) + r")\b", re.IGNORECASE
+)
 
 KEYWORDS = [
     "fed", "federal reserve", "powell", "fomc", "inflation", "cpi", "ppi", "pce",
@@ -152,23 +168,34 @@ def main():
             print(f"feed failed ({feed['name']}):", exc)
             continue
 
+        pattern = CRYPTO_RE if feed["filter"] == "crypto" else KEYWORD_RE
+        feed_items = []
         for e in entries:
             link = e.get("link")
             title = clean(e.get("title", ""))
             if not link or not title or link in seen_set:
                 continue
             summary = clean(e.get("summary", ""))
-            if feed["filter"] and not KEYWORD_RE.search(f"{title} {summary}"):
+            if feed["filter"] and not pattern.search(f"{title} {summary}"):
                 seen.append(link)      # not relevant, never check again
                 seen_set.add(link)
                 continue
-            new_items.append({
+            feed_items.append({
                 "link": link,
                 "title": title,
                 "summary": shorten(summary),
                 "fa": feed["fa"],
                 "ts": entry_ts(e),
             })
+
+        cap = feed.get("cap")
+        if cap and len(feed_items) > cap:
+            feed_items.sort(key=lambda x: x["ts"])
+            for old in feed_items[:-cap]:   # drop older extras, keep the newest few
+                seen.append(old["link"])
+                seen_set.add(old["link"])
+            feed_items = feed_items[-cap:]
+        new_items.extend(feed_items)
 
     new_items.sort(key=lambda x: x["ts"])
 
